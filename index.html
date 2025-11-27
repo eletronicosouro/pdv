@@ -1,0 +1,96 @@
+<!doctype html>
+<div class="search"><input id="search" placeholder="Buscar produto por nome" /></div>
+<div class="actions"><button id="btn_reload" class="btn-primary">Atualizar</button></div>
+</div>
+
+
+<div id="product_grid" class="product-grid">Carregando produtos...</div>
+</div>
+
+
+<div class="card" style="margin-top:12px">
+<h3 style="margin-top:0">Últimas Vendas</h3>
+<div id="recent_sales">Carregando...</div>
+</div>
+</div>
+
+
+<div>
+<div class="card">
+<h3 style="margin-top:0">Venda Rápida</h3>
+<div class="quick-sale">
+<input id="qs_prod" placeholder="Produto" />
+<input id="qs_qtd" type="number" value="1" />
+<input id="qs_valor" type="number" step="0.01" placeholder="Valor unit" />
+<div style="display:flex;gap:8px"><button id="btn_quick_sale" class="btn-primary" style="flex:1">Registrar Venda</button></div>
+</div>
+</div>
+
+
+<div class="card" style="margin-top:12px">
+<h3 style="margin-top:0">Relatório — Vendas por mês</h3>
+<canvas id="chartVentas" height="220"></canvas>
+</div>
+</div>
+</div>
+
+
+</div>
+
+
+<script>
+// Backend URL
+const BACKEND = (document.querySelector('meta[name="REACT_APP_BACKEND_URL"]')||{}).content || '';
+document.getElementById('backend_status').innerText = BACKEND ? 'Backend configurado' : 'Backend não definido';
+if(!BACKEND) alert('Substitua YOUR_APPS_SCRIPT_URL_HERE na meta tag do index.html com a URL do Apps Script');
+
+
+async function apiGet(action){ const res = await fetch(BACKEND + '?action=' + encodeURIComponent(action)); return res.json(); }
+async function apiPost(body){ const res = await fetch(BACKEND, { method:'POST', body: JSON.stringify(body), headers:{'Content-Type':'application/json'} }); return res.json(); }
+
+
+let produtosCache = [];
+
+
+async function loadProdutos(){ const j = await apiGet('listProdutos'); if(!j.ok) { document.getElementById('product_grid').innerText = 'Erro'; return; } produtosCache = j.produtos||[]; renderProdutos(produtosCache); document.getElementById('kpi_produtos').innerText = String((produtosCache||[]).length); }
+
+
+function renderProdutos(list){ const grid = document.getElementById('product_grid'); if(!list || list.length===0){ grid.innerHTML = '<div class="small muted">Nenhum produto</div>'; return; } grid.innerHTML = list.map(p=>`<div class="product" data-name="${escapeHtml(p.PRODUTOS)}" data-id="${escapeHtml(p.ID)}"><img src="${escapeHtml(p.FOTO_PRODUTO||'https://via.placeholder.com/300x200?text=Sem+foto')}"><div class="name">${escapeHtml(p.PRODUTOS)}</div><div class="small muted">Estoque: ${escapeHtml(p.ESTOQUE||0)}</div><div style="margin-top:6px"><button class="btn-primary btn-add" data-name="${escapeHtml(p.PRODUTOS)}">Vender</button></div></div>`).join('');
+document.querySelectorAll('.btn-add').forEach(b=>b.addEventListener('click', e=>{ const name = e.target.dataset.name; quickFill(name); }));
+}
+
+
+function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[c]); }
+
+
+async function loadRecentSales(){ const j = await apiGet('listMovimentos'); if(!j.ok) { document.getElementById('recent_sales').innerText='Erro'; return; } const rows = (j.rows||[]).filter(r=>r.TIPO==='SAIDA'); const latest = rows.slice(-6).reverse(); document.getElementById('recent_sales').innerHTML = '<table><thead><tr><th>Data</th><th>Produto</th><th>Qtd</th><th>Valor</th></tr></thead><tbody>' + latest.map(r=>`<tr><td>${escapeHtml(r.DATA)}</td><td>${escapeHtml(r.PRODUTOS)}</td><td>${escapeHtml(r.QTD)}</td><td>R$ ${Number(r.VALOR_UNIT).toFixed(2)}</td></tr>`).join('') + '</tbody></table>'; }
+
+
+function quickFill(name){ document.getElementById('qs_prod').value = name; const p = produtosCache.find(x=>x.PRODUTOS===name); if(p) document.getElementById('qs_valor').value = p.PRECO_VENDA || p.PRECO_VENDA; }
+
+
+document.getElementById('btn_quick_sale').addEventListener('click', async ()=>{
+const payload = { action:'addMovimento', payload: { DATA: new Date().toISOString().slice(0,10), PRODUTOS: document.getElementById('qs_prod').value, TIPO:'SAIDA', QTD: Number(document.getElementById('qs_qtd').value)||0, VALOR_UNIT: Number(document.getElementById('qs_valor').value)||0 } };
+const j = await apiPost(payload);
+if(!j.ok) alert('Erro: '+(j.error||'')); else { alert('Venda registrada'); loadRecentSales(); loadSummary(); loadProdutos(); }
+});
+
+
+document.getElementById('btn_reload').addEventListener('click', ()=>{ loadProdutos(); loadRecentSales(); loadSummary(); });
+
+
+// Summary and chart
+let chart;
+async function loadSummary(){ const j = await apiGet('summary'); if(!j.ok) return; document.getElementById('kpi_vendas').innerText = 'R$ ' + Number(j.totalVendas||0).toFixed(2); document.getElementById('kpi_entradas').innerText = 'R$ ' + Number(j.totalEntradas||0).toFixed(2);
+const vendasPorMes = j.vendasPorMes || {}; const labels = Object.keys(vendasPorMes).sort(); const data = labels.map(l=>vendasPorMes[l]); const ctx = document.getElementById('chartVentas').getContext('2d'); if(chart) chart.destroy(); chart = new Chart(ctx, { type:'bar', data:{ labels, datasets:[{ label:'Vendas', data, backgroundColor:'rgba(14,165,233,0.7)'} ] }, options:{ responsive:true, maintainAspectRatio:false } }); }
+
+
+// Search
+document.getElementById('search').addEventListener('input', (e)=>{ const q = e.target.value.toLowerCase(); renderProdutos(produtosCache.filter(p=>String(p.PRODUTOS||'').toLowerCase().includes(q))); });
+
+
+// init
+loadProdutos(); loadRecentSales(); loadSummary();
+</script>
+</body>
+</html>
